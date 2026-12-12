@@ -3,3 +3,4 @@ peewee>=3.17
 flask-wtf>=1.2
 flask-limiter[redis]>=3.5
 gunicorn>=22.0
+python-dotenv>=1.0
