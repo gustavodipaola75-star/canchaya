@@ -19,7 +19,14 @@ from flask_wtf.csrf import CSRFError, CSRFProtect
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 csrf = CSRFProtect()
-limiter = Limiter(get_remote_address, storage_uri="memory://")
+# Si existe la variable de entorno REDIS_URL (en Render), los contadores se
+# guardan en Redis: se comparten entre procesos y sobreviven a los reinicios.
+# Si no existe (en la compu de cada uno), quedan en memoria como antes.
+limiter = Limiter(
+    get_remote_address,
+    storage_uri=os.environ.get("REDIS_URL", "memory://"),
+    in_memory_fallback_enabled=True,
+)
 
 CSP = (
     "default-src 'self'; "
