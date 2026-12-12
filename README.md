@@ -15,7 +15,8 @@ por un servidor web Flask con base de datos.
 ## Funcionalidades principales
 - **Inicio:** Sección destacada con llamado a la acción.
 - **Reservas:** Formulario interactivo para gestionar turnos.
-- **Complejos:** Listado de complejos deportivos disponibles.
+- **Complejos:** Listado con buscador, filtros por zona y precio, orden por precio y búsqueda por voz (característica inteligente).
+- **Cuentas y Mis reservas:** Registro, inicio de sesión y gestión de las reservas propias.
 - **Nosotros:** Información sobre el equipo de desarrollo.
 - **Diseño Responsive:** Adaptabilidad a dispositivos móviles con menú de navegación colapsable.
 - **Seguridad:** Protección contra CSRF, XSS, clickjacking y fuerza bruta (ver la sección [Seguridad](#seguridad)).
@@ -29,9 +30,10 @@ por un servidor web Flask con base de datos.
 ## Tecnologías Utilizadas
 - HTML5 con plantillas Jinja
 - CSS3 (con CSS Grid, Flexbox y Variables CSS)
-- JavaScript (menú hamburguesa y conexión del formulario con la API)
+- JavaScript (buscador con filtros y búsqueda por voz, menú hamburguesa y conexión del formulario con la API)
 - Python 3.10+ con Flask (servidor web)
 - peewee (ORM), flask-wtf y flask-limiter (seguridad), listados en `requirements.txt`
+- Redis (opcional, en producción): guarda los contadores del límite de intentos fuera de la app
 
 ## Estructura
 
@@ -40,11 +42,14 @@ app.py            # Servidor Flask: rutas de las páginas
 modelos.py        # Base de datos (peewee + SQLite) y lógica de horarios
 api.py            # API JSON bajo /api (complejos, disponibilidad, reservas)
 seguridad.py      # Medidas de seguridad: CSRF, cabeceras, límite de intentos
+cuentas.py        # Registro, login y logout
+mis_reservas.py   # Ver, editar y cancelar las reservas propias
 templates/        # Plantillas Jinja (base.html + una por página)
 static/css/       # Estilos
 static/js/        # Lógica de cliente
 static/assets/    # Imágenes
 requirements.txt  # Dependencias de Python
+.env.example      # Variables de entorno de ejemplo (copiar como .env)
 ```
 
 ## Cómo se ejecuta
@@ -55,13 +60,28 @@ está en el `.gitignore`). En PowerShell, desde la carpeta del proyecto:
 ```powershell
 python -m venv .venv
 .venv\Scripts\Activate.ps1
-pip install -r requirements.txt
+python -m pip install -r requirements.txt
 python app.py
 ```
 
 El sitio queda en `http://localhost:5000`. La primera vez se crea sola la base `canchaya.db`
 con los complejos de ejemplo; para empezar de cero, alcanza con borrarla. Ya no se abre con Live Server: las páginas son
 plantillas Jinja y solo se ven bien servidas por Flask.
+
+### Variables de entorno
+
+Ninguna es obligatoria para correr el proyecto en local.
+
+| Variable | Para qué sirve | Si no está |
+|---|---|---|
+| `SECRET_KEY` | Firma las sesiones y los tokens CSRF | Se genera una al azar en cada arranque |
+| `REDIS_URL` | Dirección de Redis donde el limiter guarda los contadores (ej. `rediss://default:CONTRASEÑA@host:6379`) | Los contadores quedan en la memoria de la app |
+
+En Render se cargan desde **Environment**. Nunca se escriben en el código ni se suben al repo,
+porque contienen contraseñas.
+
+Para usarlas en local, copiá `.env.example` como `.env` y completá los valores. `app.py` lo
+carga al arrancar con `python-dotenv`. El `.env` está en el `.gitignore`: nunca se sube.
 
 ## Seguridad
 
@@ -76,10 +96,10 @@ Todas las medidas están en `seguridad.py`, que se activa con una sola llamada,
 | Content-Security-Policy | XSS (ejecución de scripts inyectados) | Solo se permiten scripts y estilos del propio sitio, más Google Fonts para tipografías |
 | `X-Frame-Options: DENY` y `frame-ancestors 'none'` | Clickjacking (el sitio dentro de un iframe ajeno) | Cabeceras agregadas a todas las respuestas |
 | Otras cabeceras | Sniffing de contenido y filtrado de datos | `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy` (solo se permite el micrófono, para la búsqueda por voz) |
-| Límite de intentos | Fuerza bruta en login, registro y reservas | `flask-limiter`, con un límite por IP en cada ruta sensible |
+| Límite de intentos | Fuerza bruta en login, registro y reservas | `flask-limiter`, con un límite por IP en cada ruta sensible. En producción los contadores se guardan en Redis |
 | Cookie de sesión | Robo o uso indebido de la sesión | `HttpOnly`, `SameSite=Lax` y `Secure` (solo en Render, que usa https) |
 | Escape de plantillas | XSS por datos del usuario | Jinja escapa automáticamente el texto que se muestra en las páginas |
-| `SECRET_KEY` | Falsificación de sesiones y tokens | Se carga como variable de entorno en Render; en local se genera una al azar |
+| `SECRET_KEY` | Falsificación de sesiones y tokens | Se carga como variable de entorno en Render o desde el `.env` en local; si no está, se genera una al azar |
 
 ### Límites de intentos
 
@@ -92,6 +112,19 @@ Se aplican con `@limiter.limit(...)` debajo del decorador de cada ruta:
 | `POST /api/reservas` | 10 por minuto |
 
 Al superar el límite, las rutas de /api responden con un error 429 en JSON. En el resto de las páginas (/login y /registro) el sitio vuelve a la página anterior y muestra el mensaje “Demasiados intentos, esperá un minuto”. El límite se cuenta por IP y solo en los pedidos POST, así que mirar o recargar el formulario no gasta intentos.
+
+**Dónde se guardan los contadores.** Si existe la variable `REDIS_URL`, el limiter guarda
+cuántos intentos lleva cada IP en Redis; si no, en la memoria de la app. Redis resuelve dos
+problemas de guardarlos en memoria en un servidor real:
+
+- **Reinicios:** Render reinicia la app en cada deploy. Con memoria, los contadores se borraban
+  y un atacante bloqueado recuperaba sus intentos. En Redis siguen ahí.
+- **Varios procesos:** gunicorn puede atender con varios procesos a la vez, y con memoria cada
+  uno llevaba su propia cuenta. Con Redis todos comparten el mismo contador, así que el límite
+  de 5 es realmente 5.
+
+Si Redis deja de responder, el limiter sigue funcionando en memoria
+(`in_memory_fallback_enabled=True`) en vez de romper el sitio.
 
 ### Errores de seguridad
 
@@ -113,3 +146,5 @@ Al superar el límite, las rutas de /api responden con un error 429 en JSON. En 
 | XSS | Registrarse con el nombre `<script>alert(1)</script>` | Se muestra como texto, sin ejecutarse |
 | Sesiones | Reservar y verla en Mis reservas; salir y entrar a `/mis-reservas` | Pide iniciar sesión |
 | Búsqueda por voz | Usar el micrófono con la cabecera `Permissions-Policy` activa | Sigue funcionando |
+| Limiter en Redis | 6 logins fallidos con `REDIS_URL` cargada y revisión del Data Browser de Upstash | Aparece la clave `LIMITS:LIMITER/127.0.0.1/cuentas.login/5/1/minute` con el contador y el tiempo que falta para liberarse |
+| Limiter en Redis | Bloquearse, reiniciar el servidor y volver a intentar antes del minuto | Sigue bloqueado: el contador no se pierde al reiniciar |

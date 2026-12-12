@@ -11,6 +11,11 @@
 import os
 import secrets
 
+# Carga las variables del archivo .env (si existe) ANTES de importar el resto
+# del proyecto: seguridad.py lee REDIS_URL apenas se importa.
+from dotenv import load_dotenv
+load_dotenv()
+
 from flask import Flask, render_template
 
 from api import api
