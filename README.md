@@ -12,6 +12,14 @@ En el primer parcial fue un prototipo estático (HTML, CSS y JS), que quedó gua
 tag [`parcial-1`](https://github.com/gustavodipaola75-star/canchaya/tree/parcial-1). En el segundo parcial el sitio pasa a ser servido
 por un servidor web Flask con base de datos.
 
+## Estado del despliegue
+
+Actualmente el proyecto **se ejecuta en local** (ver [Cómo se ejecuta](#cómo-se-ejecuta)).
+Está **preparado para desplegarse** en un servicio de hosting como Render, usando `gunicorn`
+como servidor de producción (ya incluido en `requirements.txt`). Las notas de producción de
+este documento (variables de entorno del servicio, Redis, proxy) describen ese escenario;
+las pruebas de la sección [Pruebas realizadas](#pruebas-realizadas) se hicieron en local.
+
 ## Funcionalidades principales
 - **Inicio:** Sección destacada con llamado a la acción.
 - **Reservas:** Formulario interactivo para gestionar turnos.
@@ -33,6 +41,7 @@ por un servidor web Flask con base de datos.
 - JavaScript (buscador con filtros y búsqueda por voz, menú hamburguesa y conexión del formulario con la API)
 - Python 3.10+ con Flask (servidor web)
 - peewee (ORM), flask-wtf y flask-limiter (seguridad), listados en `requirements.txt`
+- gunicorn (servidor para producción, incluido en las dependencias)
 - Redis (opcional, en producción): guarda los contadores del límite de intentos fuera de la app
 
 ## Estructura
@@ -77,8 +86,9 @@ Ninguna es obligatoria para correr el proyecto en local.
 | `SECRET_KEY` | Firma las sesiones y los tokens CSRF | Se genera una al azar en cada arranque |
 | `REDIS_URL` | Dirección de Redis donde el limiter guarda los contadores (ej. `rediss://default:CONTRASEÑA@host:6379`) | Los contadores quedan en la memoria de la app |
 
-En Render se cargan desde **Environment**. Nunca se escriben en el código ni se suben al repo,
-porque contienen contraseñas.
+En producción (por ejemplo, en un servicio como Render) se cargan desde la configuración de
+variables de entorno del servicio (en Render, la sección **Environment**). Nunca se escriben
+en el código ni se suben al repo, porque contienen contraseñas.
 
 Para usarlas en local, copiá `.env.example` como `.env` y completá los valores. `app.py` lo
 carga al arrancar con `python-dotenv`. El `.env` está en el `.gitignore`: nunca se sube.
@@ -97,9 +107,9 @@ Todas las medidas están en `seguridad.py`, que se activa con una sola llamada,
 | `X-Frame-Options: DENY` y `frame-ancestors 'none'` | Clickjacking (el sitio dentro de un iframe ajeno) | Cabeceras agregadas a todas las respuestas |
 | Otras cabeceras | Sniffing de contenido y filtrado de datos | `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Permissions-Policy` (solo se permite el micrófono, para la búsqueda por voz) |
 | Límite de intentos | Fuerza bruta en login, registro y reservas | `flask-limiter`, con un límite por IP en cada ruta sensible. En producción los contadores se guardan en Redis |
-| Cookie de sesión | Robo o uso indebido de la sesión | `HttpOnly`, `SameSite=Lax` y `Secure` (solo en Render, que usa https) |
+| Cookie de sesión | Robo o uso indebido de la sesión | `HttpOnly`, `SameSite=Lax` y `Secure` (pensado para producción con https) |
 | Escape de plantillas | XSS por datos del usuario | Jinja escapa automáticamente el texto que se muestra en las páginas |
-| `SECRET_KEY` | Falsificación de sesiones y tokens | Se carga como variable de entorno en Render o desde el `.env` en local; si no está, se genera una al azar |
+| `SECRET_KEY` | Falsificación de sesiones y tokens | Se carga como variable de entorno del servicio en producción o desde el `.env` en local; si no está, se genera una al azar |
 
 ### Límites de intentos
 
@@ -117,7 +127,7 @@ Al superar el límite, las rutas de /api responden con un error 429 en JSON. En 
 cuántos intentos lleva cada IP en Redis; si no, en la memoria de la app. Redis resuelve dos
 problemas de guardarlos en memoria en un servidor real:
 
-- **Reinicios:** Render reinicia la app en cada deploy. Con memoria, los contadores se borraban
+- **Reinicios:** un servicio de hosting como Render reinicia la app en cada deploy. Con memoria, los contadores se borraban
   y un atacante bloqueado recuperaba sus intentos. En Redis siguen ahí.
 - **Varios procesos:** gunicorn puede atender con varios procesos a la vez, y con memoria cada
   uno llevaba su propia cuenta. Con Redis todos comparten el mismo contador, así que el límite
@@ -130,10 +140,12 @@ Si Redis deja de responder, el limiter sigue funcionando en memoria
 
 - **Token CSRF inválido o ausente:** respuesta 400. En `/api` devuelve JSON con el motivo
   del error; en las demás páginas muestra un mensaje y vuelve a la página anterior.
-- **Render:** como los pedidos llegan a través de un proxy, `ProxyFix` hace que el límite de
+- **Proxy en producción:** en servicios como Render los pedidos llegan a través de un proxy, y `ProxyFix` hace que el límite de
   intentos se aplique a la IP real de cada usuario y no a todos juntos.
 
 ### Pruebas realizadas
+
+Todas las pruebas se hicieron en local.
 
 | Medida | Prueba | Resultado |
 |---|---|---|
